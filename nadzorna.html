@@ -152,6 +152,7 @@
   <input id="login-password" type="password" autocomplete="current-password" placeholder="Geslo">
   <button id="login-btn" onclick="login()">Prijava</button>
   <div id="pin-error"></div>
+  <div id="login-note" style="display:none;color:#f3d98a;max-width:320px;text-align:center;font-size:0.9rem;line-height:1.4;">Prijava je potekla. Prijavi se znova — zahtevki gostov se niso izgubili, vsi so shranjeni v bazi.</div>
 </div>
 
 <div class="wrap" id="dashboard" style="display:none;">
@@ -159,12 +160,15 @@
     <h1>🎸 Nadzorna plošča</h1>
     <div style="display:flex;align-items:center;gap:10px;">
       <a href="pesmarica-viewer.html" target="_blank" class="event-btn" style="text-decoration:none;display:inline-block;">📄 Pesmarica</a>
+      <button class="event-btn" id="sound-btn" onclick="unlockAudio(true)" style="display:none;" title="Vklopi zvok za nove zahtevke">🔇 Vklopi zvok</button>
       <span class="live-dot" id="live-dot"></span><span id="live-text" style="color:var(--muted);font-size:0.8rem;">povezujem…</span>
       <button class="event-btn" onclick="logout()" title="Odjava">Odjava</button>
     </div>
   </header>
 
   <div id="conn-banner" style="display:none;background:#3a2323;color:#ffb4a8;border-radius:12px;padding:12px 14px;margin:10px 0;font-weight:600;"></div>
+  <div id="save-toast" style="display:none;background:#3a2323;color:#ffb4a8;border:1px solid var(--danger);border-radius:12px;padding:12px 14px;margin:10px 0;font-weight:600;"></div>
+  <div id="update-bar" style="display:none;background:#2a2f3a;color:#cfe0ff;border-radius:12px;padding:12px 14px;margin:10px 0;font-weight:600;">Na voljo je nova verzija nadzorne plošče. <button class="event-btn" onclick="location.reload()">Osveži</button></div>
 
   <div class="event-bar">
     <div>
@@ -254,16 +258,64 @@
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<div id="fatal-box" style="display:none;padding:40px 24px;text-align:center;">
+  <h2>📶 Ni povezave</h2>
+  <p>Nadzorna plošča se ni naložila do konca. Preveri internet in poskusi znova. Zahtevki gostov se ne izgubijo — vsi so shranjeni v bazi.</p>
+  <button class="event-btn" onclick="location.reload()">Poskusi znova</button>
+</div>
+<!-- Zaklenjena verzija knjižnice: posodobitev knjižnice ne sme sama od sebe spremeniti aplikacije. -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
 <script src="pesmarica-pages.js"></script>
 <script>
 // ============ NASTAVITVE ============
 const SUPABASE_URL = "https://jrmsisnycnqbeahkxyly.supabase.co";
 const SUPABASE_KEY = "sb_publishable_ifjKIvKIlMXRxB2uRN9DwA_GJI7ARZb";
+// Ob vsaki objavi nove verzije povečaj to IN številko v version.json (enako besedilo).
+const APP_VERSION = "2026-12-06.1";
 // =====================================
 
+if (typeof supabase === "undefined"){
+  document.getElementById("pin-gate").style.display = "none";
+  document.getElementById("fatal-box").style.display = "block";
+  throw new Error("supabase-js se ni naložil");
+}
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+// ---------- Shranjevanje v bazo: nikoli tiho, nikoli v nedogled ----------
+const NET_TIMEOUT_MS = 15000;
+function withTimeout(builder, ms){
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms || NET_TIMEOUT_MS);
+  return builder.abortSignal(ctrl.signal).then(
+    res => { clearTimeout(timer); return res; },
+    err => { clearTimeout(timer); return { data:null, error:{ message: String(err && err.message || err), code:"" }, status:0 }; }
+  );
+}
+// Izvede spremembo v bazi. Če ne uspe, to JASNO pokaže (rdeče obvestilo na vrhu)
+// in takoj naloži pravo stanje iz baze, da zaslon ne kaže nečesa, česar v bazi ni.
+async function save(builder, what){
+  const res = await withTimeout(builder);
+  if (res.error){
+    console.error(what, res.error);
+    showSaveError(what, res.error, res.status);
+    catchUpAll();
+  }
+  return res;
+}
+function showSaveError(what, err, status){
+  const msg = (err && (err.message || err.code)) || "";
+  const auth = status === 401 || status === 403 || /jwt|token|permission|42501/i.test(msg);
+  const net = !status || /fetch|network|abort|load failed/i.test(msg);
+  const hint = auth ? "Prijava je potekla — osveži stran in se prijavi znova."
+             : net  ? "Ni signala — poskusi še enkrat, ko bo povezava."
+             : "Napaka baze: " + msg;
+  const t = document.getElementById("save-toast");
+  t.innerHTML = `⚠️ Ni shranjeno: ${escapeHtml(what)}. ${escapeHtml(hint)} <button class="event-btn" onclick="this.parentNode.style.display='none'">V redu</button>`;
+  t.style.display = "block";
+  window.scrollTo(0, 0);
+}
+
 let songsMap = {};
 let ALL_SONGS = [];
 let requests = [];       // all loaded requests
@@ -344,11 +396,15 @@ async function login(){
   btn.disabled = false;
   if (error){ errEl.textContent = "Prijava ni uspela."; return; }
   document.getElementById("login-password").value = "";
+  document.getElementById("login-note").style.display = "none";
+  unlockAudio(false);   // klik na "Prijava" je dotik → iPhone dovoli zvok
   enterDashboard();
 }
 document.getElementById("login-password").addEventListener("keydown", e=>{ if(e.key==="Enter") login(); });
 
+let LOGGING_OUT = false;
 async function logout(){
+  LOGGING_OUT = true;
   await sb.auth.signOut();
   location.reload();
 }
@@ -367,6 +423,7 @@ sb.auth.onAuthStateChange((event) => {
   if (event === "SIGNED_OUT"){
     document.getElementById("dashboard").style.display = "none";
     document.getElementById("pin-gate").style.display = "flex";
+    if (!LOGGING_OUT) document.getElementById("login-note").style.display = "block";
   }
 });
 
@@ -383,9 +440,32 @@ function switchTab(t){
 }
 
 // ---------- Sound + vibration ----------
+// iPhone predvaja zvok šele, ko se uporabnik dotakne zaslona, in ga ob zaklepu zaslona
+// spet utiša. Zato imamo EN zvočni "predvajalnik", ki ga odklenemo ob prvem dotiku,
+// gumb "🔇 Vklopi zvok" pa je viden, kadar je zvok zaklenjen. (Vibracije iPhone ne podpira.)
+let AUDIO_CTX = null;
+function unlockAudio(fromButton){
+  try{
+    if (!AUDIO_CTX) AUDIO_CTX = new (window.AudioContext||window.webkitAudioContext)();
+    if (AUDIO_CTX.state !== "running") AUDIO_CTX.resume().then(updateSoundBtn, updateSoundBtn);
+    // kratek tihi zvok — na iPhonu dokončno odklene predvajanje
+    const b = AUDIO_CTX.createBuffer(1, 1, 22050);
+    const src = AUDIO_CTX.createBufferSource(); src.buffer = b; src.connect(AUDIO_CTX.destination); src.start(0);
+    if (fromButton) setTimeout(beep, 150);
+  }catch(e){}
+  updateSoundBtn();
+}
+function updateSoundBtn(){
+  const btn = document.getElementById("sound-btn");
+  if (btn) btn.style.display = (AUDIO_CTX && AUDIO_CTX.state === "running") ? "none" : "inline-block";
+}
+["pointerdown","touchend","keydown"].forEach(ev => document.addEventListener(ev, () => unlockAudio(false), { passive:true }));
+
 function beep(){
   try{
-    const ctx = new (window.AudioContext||window.webkitAudioContext)();
+    if (!AUDIO_CTX) AUDIO_CTX = new (window.AudioContext||window.webkitAudioContext)();
+    const ctx = AUDIO_CTX;
+    if (ctx.state !== "running"){ ctx.resume().catch(()=>{}); updateSoundBtn(); }
     const o = ctx.createOscillator(); const g = ctx.createGain();
     o.connect(g); g.connect(ctx.destination);
     o.type = "sine"; o.frequency.value = 880;
@@ -437,8 +517,9 @@ function upsertWishlist(row){
 
 // ---------- Trenutni dogodek ----------
 async function loadEvent(){
-  const { data } = await sb.from("app_settings").select("current_event").eq("id", true).single();
-  CURRENT_EVENT = data ? data.current_event : null;
+  const res = await withTimeout(sb.from("app_settings").select("current_event").eq("id", true).single());
+  if (res.error){ setConnProblem(res.error); return; }
+  CURRENT_EVENT = res.data ? res.data.current_event : null;
   document.getElementById("event-name-display").textContent = CURRENT_EVENT || "(ni nastavljen — vsi vidijo vso zgodovino)";
 }
 
@@ -453,7 +534,10 @@ function closeEventEditor(){
 async function saveEvent(){
   const val = document.getElementById("event-input").value.trim();
   if (!val) return;
-  await sb.from("app_settings").update({ current_event: val }).eq("id", true);
+  // Ime dogodka MORA biti v bazi — sicer gostje pošiljajo pod starim imenom in ne vidijo vrste.
+  const res = await save(sb.from("app_settings").update({ current_event: val }).eq("id", true).select(), "ime dogodka");
+  if (res.error) return;
+  if (!res.data || !res.data.length){ showSaveError("ime dogodka", { message: "baza ni potrdila spremembe" }, 403); return; }
   CURRENT_EVENT = val;
   document.getElementById("event-name-display").textContent = val;
   closeEventEditor();
@@ -462,13 +546,29 @@ async function saveEvent(){
 }
 document.getElementById("event-input") && document.getElementById("event-input").addEventListener("keydown", e=>{ if(e.key==="Enter") saveEvent(); });
 
+// Repertoar; ob napaki poskusi znova (sicer bi bili naslovi "(neznan komad)").
+async function loadAllSongs(){
+  const res = await withTimeout(sb.from("songs").select("*").eq("is_active", true).order("position", { ascending:true }));
+  if (res.error || !res.data){ setConnProblem(res.error || {message:"ni komadov"}); setTimeout(async () => { await loadAllSongs(); renderRequests(false); renderSetlist(); }, 5000); return; }
+  ALL_SONGS = res.data;
+  ALL_SONGS.forEach(s => songsMap[s.id] = s);
+}
+
+// Ali je na strežniku nova verzija? (nadzorna plošča je lahko odprta več dni)
+async function checkVersion(){
+  try{
+    const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" });
+    if (!r.ok) return;
+    const j = await r.json();
+    if (j && j.version && j.version !== APP_VERSION) document.getElementById("update-bar").style.display = "block";
+  }catch(e){}
+}
+
 // ---------- Init: load songs + data + subscribe realtime ----------
 async function init(){
   await loadEvent();
 
-  const { data: songs } = await sb.from("songs").select("*").eq("is_active", true).order("position", { ascending:true });
-  ALL_SONGS = songs || [];
-  ALL_SONGS.forEach(s => songsMap[s.id] = s);
+  await loadAllSongs();
 
   await refreshRequests();
   await refreshWishlist();
@@ -492,7 +592,10 @@ async function init(){
   setInterval(catchUpAll, 10000);
   setInterval(updateLiveIndicator, 5000);
   keepScreenOn();
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible"){ catchUpAll(); keepScreenOn(); } });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible"){ catchUpAll(); keepScreenOn(); updateSoundBtn(); checkVersion(); } });
+  setTimeout(checkVersion, 3000);
+  setInterval(checkVersion, 5 * 60 * 1000);
+  updateSoundBtn();
   window.addEventListener("focus", catchUpAll);
   window.addEventListener("online", catchUpAll);
 }
@@ -508,7 +611,7 @@ async function fetchRows(table){
     sb.from(table).select("*").order("created_at", { ascending:false }).limit(100)
   ];
   if (CURRENT_EVENT) queries.push(sb.from(table).select("*").eq("event_name", CURRENT_EVENT).order("created_at", { ascending:false }).limit(2000));
-  const results = await Promise.all(queries);
+  const results = await Promise.all(queries.map(q => withTimeout(q)));
   const byId = new Map();
   for (const res of results){
     if (res.error) throw res.error;
@@ -790,7 +893,7 @@ function renderRequests(justArrived){
 async function setRequestStatus(id, status){
   requests = requests.map(r => r.id===id ? {...r, status} : r);
   renderRequests(false);
-  await sb.from("requests").update({ status }).eq("id", id);
+  await save(sb.from("requests").update({ status }).eq("id", id), "sprememba zahtevka");
 }
 
 // Potrdi dohodno željo v zasebno banko (SPREMEMBA 3, stanje 2).
@@ -810,10 +913,8 @@ async function confirmRequestIntoBank(id){
       return r;
     });
     renderRequests(false);
-    const res1 = await sb.from("requests").update({ guest_name: mergedName }).eq("id", dup.id);
-    const res2 = await sb.from("requests").update({ status:"rejected", merged_into: dup.id }).eq("id", id);
-    const err = (res1 && res1.error) || (res2 && res2.error);
-    if (err){ console.error(err); alert("Potrditev ni bila shranjena v bazo: " + (err.message || JSON.stringify(err))); }
+    const res1 = await save(sb.from("requests").update({ guest_name: mergedName }).eq("id", dup.id), "potrditev (združitev)");
+    if (!res1.error) await save(sb.from("requests").update({ status:"rejected", merged_into: dup.id }).eq("id", id), "potrditev (združitev)");
     return;
   }
   // event_name: CURRENT_EVENT — zahtevek gosta, ki je imel stran odprto še s starim
@@ -821,8 +922,7 @@ async function confirmRequestIntoBank(id){
   const updates = { status:"accepted", released_to_queue:false, queue_order: nextBankOrder(), event_name: CURRENT_EVENT };
   requests = requests.map(r => r.id===id ? {...r, ...updates} : r);
   renderRequests(false);
-  const res = await sb.from("requests").update(updates).eq("id", id);
-  if (res && res.error){ console.error(res.error); alert("Potrditev ni bila shranjena v bazo: " + (res.error.message || JSON.stringify(res.error))); }
+  await save(sb.from("requests").update(updates).eq("id", id), "potrditev v banko");
 }
 
 // Pošlji komad iz banke v vidno čakalno vrsto (SPREMEMBA 3, stanje 3).
@@ -830,8 +930,7 @@ async function releaseToQueue(id){
   const updates = { released_to_queue:true, queue_order: nextQueueOrder() };
   requests = requests.map(r => r.id===id ? {...r, ...updates} : r);
   renderRequests(false);
-  const res = await sb.from("requests").update(updates).eq("id", id);
-  if (res && res.error){ console.error(res.error); alert("Ni bilo shranjeno v bazo: " + (res.error.message || JSON.stringify(res.error))); }
+  await save(sb.from("requests").update(updates).eq("id", id), "premik komada");
 }
 
 // Umakni komad nazaj iz vidne vrste v zasebno banko (premislil si).
@@ -839,8 +938,7 @@ async function pullBackToBank(id){
   const updates = { released_to_queue:false, queue_order: nextBankOrder() };
   requests = requests.map(r => r.id===id ? {...r, ...updates} : r);
   renderRequests(false);
-  const res = await sb.from("requests").update(updates).eq("id", id);
-  if (res && res.error){ console.error(res.error); alert("Ni bilo shranjeno v bazo: " + (res.error.message || JSON.stringify(res.error))); }
+  await save(sb.from("requests").update(updates).eq("id", id), "premik komada");
 }
 
 // Skupna logika za "odstrani" (mehki izbris prek statusa, brez potrebe po DELETE pravicah).
@@ -848,8 +946,7 @@ async function removeRequestCore(id, confirmMsg){
   if (!confirm(confirmMsg)) return;
   requests = requests.map(r => r.id===id ? {...r, status:"rejected"} : r);
   renderRequests(false);
-  const res = await sb.from("requests").update({ status: "rejected" }).eq("id", id);
-  if (res && res.error){ console.error(res.error); alert("Ni bilo shranjeno v bazo: " + (res.error.message || JSON.stringify(res.error))); }
+  await save(sb.from("requests").update({ status: "rejected" }).eq("id", id), "odstranitev");
 }
 function removeFromBank(id){ return removeRequestCore(id, "Odstrani komad iz banke?"); }
 
@@ -869,10 +966,10 @@ async function markPlayed(id){
     return r;
   });
   renderRequests(false);
-  const res = await sb.from("requests").update({ played_at: now }).eq("id", id);
-  if (res && res.error){ console.error(res.error); alert("Ni bilo shranjeno v bazo: " + (res.error.message || JSON.stringify(res.error))); }
+  const res = await save(sb.from("requests").update({ played_at: now }).eq("id", id), "oznaka Odigrano");
+  if (res.error) return;
   for (const did of dupIds){
-    await sb.from("requests").update({ status:"rejected" }).eq("id", did);
+    await save(sb.from("requests").update({ status:"rejected" }).eq("id", did), "čiščenje dvojnika");
   }
 }
 
@@ -893,7 +990,8 @@ function ensureQueueOrder(queueRaw){
     if (r.queue_order==null){
       maxOrder += 1;
       r.queue_order = maxOrder;
-      sb.from("requests").update({ queue_order: maxOrder }).eq("id", r.id);
+      // tiho (kliče se med izrisom; ob napaki se ponovi pri naslednjem izrisu)
+      withTimeout(sb.from("requests").update({ queue_order: maxOrder }).eq("id", r.id)).then(res => { if (res.error) console.error(res.error); });
     }
   });
   return sorted;
@@ -940,7 +1038,8 @@ async function reorderList(ids){
   });
   renderRequests(false);
   for (const c of changes){
-    await sb.from("requests").update({ queue_order: c.order }).eq("id", c.id);
+    const res = await save(sb.from("requests").update({ queue_order: c.order }).eq("id", c.id), "vrstni red");
+    if (res.error) break;
   }
 }
 
@@ -1005,8 +1104,8 @@ async function addToBank(songId){
     event_name: CURRENT_EVENT,
     queue_order: nextBankOrder()
   };
-  const { data, error } = await sb.from("requests").insert(payload).select().single();
-  if (error){ console.error(error); return; }
+  const { data, error } = await save(sb.from("requests").insert(payload).select().single(), "dodajanje v banko");
+  if (error) return;
   upsertRequest(data);
   renderRequests(false);
 }
@@ -1062,7 +1161,7 @@ function renderWishlist(justArrived){
 async function setWishlistStatus(id, status){
   wishlist = wishlist.map(r => r.id===id ? {...r, status} : r);
   renderWishlist(false);
-  await sb.from("wishlist_requests").update({ status }).eq("id", id);
+  await save(sb.from("wishlist_requests").update({ status }).eq("id", id), "sprememba želje");
 }
 
 // Potrdi glasbeno željo ("🎤 Igram danes"): označi jo kot potrjeno v zgodovini Želja
@@ -1079,7 +1178,7 @@ async function confirmWishlistPlaying(id){
   if (already){
     wishlist = wishlist.map(r => r.id===id ? {...r, status:"playing_today"} : r);
     renderWishlist(false);
-    await sb.from("wishlist_requests").update({ status:"playing_today" }).eq("id", id);
+    await save(sb.from("wishlist_requests").update({ status:"playing_today" }).eq("id", id), "potrditev želje");
     return;
   }
 
@@ -1102,15 +1201,10 @@ async function confirmWishlistPlaying(id){
   };
 
   const [wishRes, reqRes] = await Promise.all([
-    sb.from("wishlist_requests").update({ status:"playing_today" }).eq("id", id),
-    sb.from("requests").insert(payload).select().single()
+    save(sb.from("wishlist_requests").update({ status:"playing_today" }).eq("id", id), "potrditev želje"),
+    save(sb.from("requests").insert(payload).select().single(), "želja v banko")
   ]);
-  if (wishRes && wishRes.error){ console.error(wishRes.error); }
-  if (reqRes && reqRes.error){
-    console.error(reqRes.error);
-    alert("Želja je bila potrjena, a je nisem uspel dodati v banko: " + (reqRes.error.message || JSON.stringify(reqRes.error)));
-    return;
-  }
+  if (reqRes.error) return;
   if (reqRes && reqRes.data){
     upsertRequest(reqRes.data);
     renderRequests(false);
@@ -1308,11 +1402,10 @@ async function savePresetEditor(){
   const cleanSets = PRESET_EDIT_SETS.filter(set => set.length); // odstrani prazne sete
   if (!cleanSets.length){ alert("Dodaj vsaj en komad."); return; }
   const payload = { name, sets: cleanSets, song_ids: cleanSets.flat() };
-  if (PRESET_EDIT_ID){
-    await sb.from("setlist_presets").update(payload).eq("id", PRESET_EDIT_ID);
-  } else {
-    await sb.from("setlist_presets").insert(payload);
-  }
+  const res = PRESET_EDIT_ID
+    ? await save(sb.from("setlist_presets").update(payload).eq("id", PRESET_EDIT_ID), "setlista")
+    : await save(sb.from("setlist_presets").insert(payload), "setlista");
+  if (res.error) return;   // urejevalnik ostane odprt, da se nič ne izgubi
   closePresetEditor();
   renderPresets();
 }
@@ -1321,7 +1414,7 @@ async function duplicatePreset(id){
   const p = PRESETS.find(x=>x.id===id);
   if (!p) return;
   const sets = presetSets(p).map(arr=>[...arr]);
-  await sb.from("setlist_presets").insert({ name: p.name + " (kopija)", sets, song_ids: sets.flat() });
+  await save(sb.from("setlist_presets").insert({ name: p.name + " (kopija)", sets, song_ids: sets.flat() }), "kopija setliste");
   renderPresets();
 }
 
@@ -1329,7 +1422,7 @@ async function deletePreset(id){
   const p = PRESETS.find(x=>x.id===id);
   if (!p) return;
   if (!confirm(`Izbriši setlisto "${p.name}"?`)) return;
-  await sb.from("setlist_presets").delete().eq("id", id);
+  await save(sb.from("setlist_presets").delete().eq("id", id), "brisanje setliste");
   renderPresets();
 }
 
@@ -1352,8 +1445,8 @@ async function addSetToBank(presetId, setIndex){
       status: "accepted", played_at: null, released_to_queue: false,
       event_name: CURRENT_EVENT, queue_order: nextBankOrder()
     };
-    const { data, error } = await sb.from("requests").insert(payload).select().single();
-    if (error){ console.error(error); continue; }
+    const { data, error } = await save(sb.from("requests").insert(payload).select().single(), "set v banko");
+    if (error) break;
     upsertRequest(data);
     added++;
   }
@@ -1373,8 +1466,9 @@ async function loadPresetAsActive(id){
 
   const currentBank = requests.filter(r=>r.status==="accepted" && !r.played_at && !r.released_to_queue && !r.merged_into);
   for (const r of currentBank){
+    const res = await save(sb.from("requests").update({ status:"rejected" }).eq("id", r.id), "praznjenje banke");
+    if (res.error) return;
     requests = requests.map(x=> x.id===r.id ? {...x, status:"rejected"} : x);
-    await sb.from("requests").update({ status:"rejected" }).eq("id", r.id);
   }
 
   let order = 0;
@@ -1385,8 +1479,9 @@ async function loadPresetAsActive(id){
       status: "accepted", played_at: null, released_to_queue: false,
       event_name: CURRENT_EVENT, queue_order: order
     };
-    const { data, error } = await sb.from("requests").insert(payload).select().single();
-    if (!error && data) upsertRequest(data);
+    const { data, error } = await save(sb.from("requests").insert(payload).select().single(), "setlista v banko");
+    if (error) break;
+    if (data) upsertRequest(data);
   }
   renderRequests(false);
   switchTab('req');

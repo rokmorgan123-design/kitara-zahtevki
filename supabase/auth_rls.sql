@@ -80,8 +80,8 @@ revoke insert, update, delete on public.songs             from anon;
 revoke insert, update, delete on public.app_settings      from anon;
 revoke all                    on public.setlist_presets   from anon;
 revoke select                 on public.wishlist_requests from anon;
-grant insert (song_id, guest_name, amount, message, event_name) on public.requests to anon;
-grant insert (artist, title, guest_name, message, event_name) on public.wishlist_requests to anon;
+grant insert (id, song_id, guest_name, amount, message, event_name) on public.requests to anon;
+grant insert (id, artist, title, guest_name, message, event_name) on public.wishlist_requests to anon;
 
 -- 5) Lastnik (prijavljen + v admin_users) lahko vse --------------
 create policy "admin vse" on public.songs             for all to authenticated using (public.is_admin()) with check (public.is_admin());
