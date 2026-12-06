@@ -11,6 +11,10 @@
 --   3. Spodaj v vrstici "insert into public.admin_users" zamenjaj
 --      TVOJ_EMAIL s svojo e-pošto (tega ne commitaj v repo).
 --   4. SQL Editor -> prilepi celo datoteko -> Run.
+--
+-- POMEMBNO: update_songs.sql tabelo songs pobriše in ustvari na novo
+-- brez RLS. Po vsakem zagonu update_songs.sql ponovno zaženi to
+-- datoteko, sicer lahko kdorkoli spreminja repertoar.
 -- ============================================================
 
 -- 1) Seznam skrbnikov + pomožna funkcija -----------------------
