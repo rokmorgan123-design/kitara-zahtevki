@@ -159,10 +159,12 @@
     <h1>🎸 Nadzorna plošča</h1>
     <div style="display:flex;align-items:center;gap:10px;">
       <a href="pesmarica-viewer.html" target="_blank" class="event-btn" style="text-decoration:none;display:inline-block;">📄 Pesmarica</a>
-      <span class="live-dot"></span><span style="color:var(--muted);font-size:0.8rem;">v živo</span>
+      <span class="live-dot" id="live-dot"></span><span id="live-text" style="color:var(--muted);font-size:0.8rem;">povezujem…</span>
       <button class="event-btn" onclick="logout()" title="Odjava">Odjava</button>
     </div>
   </header>
+
+  <div id="conn-banner" style="display:none;background:#3a2323;color:#ffb4a8;border-radius:12px;padding:12px 14px;margin:10px 0;font-weight:600;"></div>
 
   <div class="event-bar">
     <div>
@@ -471,31 +473,13 @@ async function init(){
   await refreshRequests();
   await refreshWishlist();
 
-  sb.channel('requests-changes')
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'requests' }, payload => {
-      const isNew = upsertRequest(payload.new);
-      renderRequests(isNew);
-      if (isNew) beep();
-    })
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'requests' }, payload => {
-      const idx = requests.findIndex(r=>r.id===payload.new.id);
-      if (idx>-1) requests[idx] = payload.new;
-      renderRequests(false);
-    })
-    .subscribe();
+  subscribeChannel('requests-changes', 'requests',
+    row => { const isNew = upsertRequest(row); renderRequests(isNew); if (isNew) beep(); },
+    row => { upsertRequest(row); renderRequests(false); });
 
-  sb.channel('wishlist-changes')
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'wishlist_requests' }, payload => {
-      const isNew = upsertWishlist(payload.new);
-      renderWishlist(isNew);
-      if (isNew) beep();
-    })
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'wishlist_requests' }, payload => {
-      const idx = wishlist.findIndex(r=>r.id===payload.new.id);
-      if (idx>-1) wishlist[idx] = payload.new;
-      renderWishlist(false);
-    })
-    .subscribe();
+  subscribeChannel('wishlist-changes', 'wishlist_requests',
+    row => { const isNew = upsertWishlist(row); renderWishlist(isNew); if (isNew) beep(); },
+    row => { upsertWishlist(row); renderWishlist(false); });
 
   // ---------- Varovalka: tihi "catch-up" v ozadju ----------
   // Supabase Realtime websocket zna na telefonu med večurnim koncertom tiho odpasti
@@ -505,41 +489,133 @@ async function init(){
   // vsakih 15 sekund (in TAKOJ, ko telefon/zavihek spet postane aktiven ali se povrne
   // internet) tiho preveri bazo in tiho dopolni vse, kar je realtime morda zamudil —
   // tako da noben zahtevek več ne "izgine" do naslednjega dne.
-  setInterval(catchUpAll, 15000);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") catchUpAll(); });
+  setInterval(catchUpAll, 10000);
+  setInterval(updateLiveIndicator, 5000);
+  keepScreenOn();
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible"){ catchUpAll(); keepScreenOn(); } });
   window.addEventListener("focus", catchUpAll);
   window.addEventListener("online", catchUpAll);
 }
 
+// Naloži VSE, kar je pomembno za nocoj: vse vrstice trenutnega dogodka + vse še
+// nepregledane (status "new") ne glede na dogodek + zadnjih 100 za zgodovino.
+// Prej je bila omejitev samo "zadnjih 100", zato so pri daljšem večeru (setlista
+// + veliko zahtevkov) najstarejši komadi v banki tiho izginili iz prikaza.
+// Vrne seznam vrstic ali VRŽE napako (da jo pokažemo, ne pa tiho pogoltnemo).
+async function fetchRows(table){
+  const queries = [
+    sb.from(table).select("*").eq("status","new").order("created_at", { ascending:false }).limit(500),
+    sb.from(table).select("*").order("created_at", { ascending:false }).limit(100)
+  ];
+  if (CURRENT_EVENT) queries.push(sb.from(table).select("*").eq("event_name", CURRENT_EVENT).order("created_at", { ascending:false }).limit(2000));
+  const results = await Promise.all(queries);
+  const byId = new Map();
+  for (const res of results){
+    if (res.error) throw res.error;
+    (res.data||[]).forEach(row => byId.set(row.id, row));
+  }
+  return Array.from(byId.values()).sort((a,b)=> new Date(b.created_at)-new Date(a.created_at));
+}
+
 async function catchUpRequests(){
-  try{
-    const { data } = await sb.from("requests").select("*").order("created_at", { ascending:false }).limit(100);
-    let gotNew = false;
-    (data||[]).forEach(row => { if (upsertRequest(row)) gotNew = true; });
-    renderRequests(false);
-    if (gotNew) beep();
-  }catch(e){}
+  const rows = await fetchRows("requests");
+  let gotNew = false;
+  rows.forEach(row => { if (upsertRequest(row)) gotNew = true; });
+  renderRequests(false);
+  if (gotNew) beep();
 }
 async function catchUpWishlist(){
-  try{
-    const { data } = await sb.from("wishlist_requests").select("*").order("created_at", { ascending:false }).limit(100);
-    let gotNew = false;
-    (data||[]).forEach(row => { if (upsertWishlist(row)) gotNew = true; });
-    renderWishlist(false);
-    if (gotNew) beep();
-  }catch(e){}
+  const rows = await fetchRows("wishlist_requests");
+  let gotNew = false;
+  rows.forEach(row => { if (upsertWishlist(row)) gotNew = true; });
+  renderWishlist(false);
+  if (gotNew) beep();
 }
-function catchUpAll(){ catchUpRequests(); catchUpWishlist(); }
+let CATCHUP_RUNNING = false;
+async function catchUpAll(){
+  if (CATCHUP_RUNNING) return;
+  CATCHUP_RUNNING = true;
+  try{
+    await Promise.all([catchUpRequests(), catchUpWishlist()]);
+    LAST_OK_FETCH = Date.now();
+    setConnProblem(null);
+  }catch(e){
+    console.error(e);
+    setConnProblem(e);
+  }finally{
+    CATCHUP_RUNNING = false;
+  }
+}
 
 async function refreshRequests(){
-  const { data } = await sb.from("requests").select("*").order("created_at", { ascending:false }).limit(100);
-  requests = data || [];
+  requests = await fetchRows("requests").catch(e=>{ console.error(e); setConnProblem(e); return []; });
   renderRequests(false);
 }
 async function refreshWishlist(){
-  const { data } = await sb.from("wishlist_requests").select("*").order("created_at", { ascending:false }).limit(100);
-  wishlist = data || [];
+  wishlist = await fetchRows("wishlist_requests").catch(e=>{ console.error(e); setConnProblem(e); return []; });
   renderWishlist(false);
+}
+
+// ---------- Stanje povezave (vidno na zaslonu, nič več tihih napak) ----------
+let LAST_OK_FETCH = 0;
+const RT_STATUS = {};
+function setConnProblem(err){
+  const banner = document.getElementById("conn-banner");
+  if (!err){ banner.style.display = "none"; updateLiveIndicator(); return; }
+  const msg = (err && (err.message || err.code || "")) + "";
+  const authProblem = /jwt|token|permission|42501|401|403/i.test(msg) || (err && (err.status===401 || err.status===403));
+  banner.innerHTML = authProblem
+    ? '⚠️ Prijava je potekla ali ni veljavna — novi zahtevki se NE prikazujejo. <button class="event-btn" onclick="location.reload()">Osveži stran</button>'
+    : '⚠️ Ni povezave z bazo — novi zahtevki morda ne pridejo. Poskušam znova vsakih 10 s… <button class="event-btn" onclick="catchUpAll()">Poskusi zdaj</button>';
+  banner.style.display = "block";
+  updateLiveIndicator();
+}
+function updateLiveIndicator(){
+  const dot = document.getElementById("live-dot");
+  const txt = document.getElementById("live-text");
+  if (!dot || !txt) return;
+  const rtOk = RT_STATUS["requests-changes"]==="SUBSCRIBED" && RT_STATUS["wishlist-changes"]==="SUBSCRIBED";
+  const fetchOk = document.getElementById("conn-banner").style.display==="none" && (Date.now()-LAST_OK_FETCH) < 45000;
+  if (rtOk && fetchOk){ txt.textContent = "v živo"; dot.style.background = ""; }
+  else if (fetchOk){ txt.textContent = "preverjam na 10 s"; dot.style.background = "var(--gold)"; }
+  else { txt.textContent = "ni povezave"; dot.style.background = "var(--danger)"; }
+}
+
+// Realtime kanal, ki se sam znova poveže, če odpade (spanje zaslona, menjava omrežja,
+// potekla prijava). Ob vsaki ponovni povezavi takoj naložimo, kar smo zamudili.
+function subscribeChannel(name, table, onInsert, onUpdate){
+  let ch = null;
+  let retryTimer = null;
+  const start = () => {
+    if (ch) { const old = ch; ch = null; try{ sb.removeChannel(old); }catch(e){} }
+    const myCh = sb.channel(name);
+    ch = myCh;
+    myCh
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table }, payload => onInsert(payload.new))
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table }, payload => onUpdate(payload.new))
+      .subscribe(status => {
+        if (ch !== myCh) return; // star kanal, ki smo ga sami zaprli
+        RT_STATUS[name] = status;
+        updateLiveIndicator();
+        if (status === "SUBSCRIBED"){
+          catchUpAll();
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED"){
+          if (!retryTimer) retryTimer = setTimeout(() => { retryTimer = null; start(); }, 3000);
+        }
+      });
+  };
+  start();
+}
+
+// Zaslon naj med koncertom ne ugasne sam (če brskalnik to podpira).
+let WAKE_LOCK = null;
+async function keepScreenOn(){
+  try{
+    if ("wakeLock" in navigator && document.visibilityState === "visible" && !WAKE_LOCK){
+      WAKE_LOCK = await navigator.wakeLock.request("screen");
+      WAKE_LOCK.addEventListener("release", () => { WAKE_LOCK = null; });
+    }
+  }catch(e){ WAKE_LOCK = null; }
 }
 
 // ---------- Render: Requests ----------
@@ -740,7 +816,9 @@ async function confirmRequestIntoBank(id){
     if (err){ console.error(err); alert("Potrditev ni bila shranjena v bazo: " + (err.message || JSON.stringify(err))); }
     return;
   }
-  const updates = { status:"accepted", released_to_queue:false, queue_order: nextBankOrder() };
+  // event_name: CURRENT_EVENT — zahtevek gosta, ki je imel stran odprto še s starim
+  // imenom dogodka, bi sicer po potrditvi izginil iz banke (banka kaže samo trenutni dogodek).
+  const updates = { status:"accepted", released_to_queue:false, queue_order: nextBankOrder(), event_name: CURRENT_EVENT };
   requests = requests.map(r => r.id===id ? {...r, ...updates} : r);
   renderRequests(false);
   const res = await sb.from("requests").update(updates).eq("id", id);

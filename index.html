@@ -569,6 +569,8 @@ async function submitRequest(){
   const btn = event.target;
   btn.disabled = true; btn.textContent = "Pošiljam… / Sending…";
 
+  // Vedno vzemi TRENUTNO ime dogodka (stran je lahko odprta že od prej).
+  try{ await loadCurrentEvent(); }catch(e){}
   const { data, error } = await sb.from("requests").insert({
     song_id: selectedSong.id,
     guest_name: name,
@@ -611,6 +613,8 @@ async function submitWishlist(){
   const btn = event.target;
   btn.disabled = true; btn.textContent = "Pošiljam… / Sending…";
 
+  // Vedno vzemi TRENUTNO ime dogodka (stran je lahko odprta že od prej).
+  try{ await loadCurrentEvent(); }catch(e){}
   const { error } = await sb.from("wishlist_requests").insert({
     artist, title, guest_name: name || null, message: message || null, event_name: CURRENT_EVENT
   });
