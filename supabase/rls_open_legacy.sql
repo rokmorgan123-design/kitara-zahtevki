@@ -1,5 +1,13 @@
 -- =====================================================================
--- kitara-zahtevki — pravila dostopa (RLS) in realtime
+-- kitara-zahtevki — ODPRTA pravila dostopa (RLS) in realtime
+-- =====================================================================
+-- !!! ZASTARELO, KO JE UVEDENA PRIJAVA !!!
+-- Ta datoteka opisuje pravila, ki jih potrebuje STARA nadzorna plošča
+-- s PIN-om. Ko nadzorna plošča uporablja prijavo (Supabase Auth), jo
+-- nadomesti supabase/auth_rls.sql. Takrat te datoteke NE poganjaj:
+-- Postgres pravila ene tabele med seboj združi z OR, zato bi ta odprta
+-- pravila tiho razveljavila stroga pravila iz auth_rls.sql.
+-- Realtime del (na koncu) velja za obe različici.
 -- =====================================================================
 -- STANJE: to so pravila, ki jih aplikacija v trenutni obliki POTREBUJE,
 -- rekonstruirana iz kode. Dejanskih pravil v Supabase nisem videl —
