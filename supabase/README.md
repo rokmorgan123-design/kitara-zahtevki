@@ -22,13 +22,19 @@ Datoteke za ponovno postavitev baze aplikacije od začetka (npr. nov Supabase pr
 4. Poženi `realtime.sql`.
 5. V `index.html` in `nadzorna.html` zamenjaj `SUPABASE_URL` in `SUPABASE_KEY` z vrednostmi novega projekta.
 
+**Pozor pri `update_songs.sql`:** ne ustvari stolpca `subcategory`, ki ga živa baza ima, zato bi ponovni zagon izbrisal podkategorije komadov.
+
+**Brisanje dogodkov ne deluje:** v živi bazi ni pravila za DELETE na `requests` in `wishlist_requests`, zato gumb za brisanje dogodka v Statistiki tiho ne izbriše ničesar.
+
 Vse datoteke so varne za večkraten zagon. Preizkušene na Postgres 16.
 
 ## Kaj je ugibanje
 
-Shema je **rekonstruirana iz kode**, ne izvožena iz žive baze. Mesta z oznako `UGIBANJE` v `schema.sql`:
+Shema je **rekonstruirana iz kode** in delno preverjena proti živi bazi (6. 12. 2026): uuid ID-ji, privzeti status `new`, stolpci tabele `requests`, `songs.subcategory` in imena obstoječih pravil. Mesta z oznako `UGIBANJE`:
 
-- ID-ji tabel `requests`, `wishlist_requests`, `setlist_presets` so `uuid` (koda jih obravnava kot nize).
+- ID tabele `setlist_presets` je `uuid`.
+- Tip stolpca `songs.subcategory`.
+- Natančni izrazi v pravilih v `rls_open_legacy.sql` (prebrana so bila samo imena in ukazi).
 - `amount` je `numeric(10,2)`.
 - `setlist_presets.sets` in `song_ids` sta `jsonb` (`song_ids` je morda `int[]`).
 - Tuji ključi in indeksi.

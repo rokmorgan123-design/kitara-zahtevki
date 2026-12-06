@@ -9,9 +9,10 @@
 -- pravila tiho razveljavila stroga pravila iz auth_rls.sql.
 -- Realtime je v ločeni datoteki realtime.sql.
 -- =====================================================================
--- STANJE: to so pravila, ki jih aplikacija v trenutni obliki POTREBUJE,
--- rekonstruirana iz kode. Dejanskih pravil v Supabase nisem videl —
--- primerjaj s Supabase → Authentication → Policies.
+-- STANJE: imena in ukazi pravil ustrezajo živi bazi (prebrano 2026-12-06).
+-- Natančni izrazi (using / with check) in vloge so UGIBANJE (using true),
+-- ker so bila prebrana samo imena — primerjaj s Supabase → Authentication
+-- → Policies.
 --
 -- POMEMBNO: obe strani (gostje v index.html IN Rok v nadzorna.html)
 -- dostopata z istim javnim (anon) ključem. Nadzorna plošča je zaščitena
@@ -32,75 +33,53 @@ alter table public.setlist_presets   enable row level security;
 
 
 -- ---------- songs: samo branje (repertoar se ureja prek SQL editorja) ----------
-drop policy if exists "songs_select_all" on public.songs;
-create policy "songs_select_all" on public.songs
-  for select to anon, authenticated using (true);
+drop policy if exists "public read songs" on public.songs;
+create policy "public read songs" on public.songs
+  for select using (true);
 
 
 -- ---------- app_settings: branje + posodobitev trenutnega dogodka ----------
--- index.html bere current_event, nadzorna.html ga nastavi (update).
-drop policy if exists "app_settings_select_all" on public.app_settings;
-create policy "app_settings_select_all" on public.app_settings
-  for select to anon, authenticated using (true);
+drop policy if exists "public read settings" on public.app_settings;
+create policy "public read settings" on public.app_settings
+  for select using (true);
 
-drop policy if exists "app_settings_update_all" on public.app_settings;
-create policy "app_settings_update_all" on public.app_settings
-  for update to anon, authenticated using (true) with check (true);
-
-
--- ---------- requests: branje, vstavljanje, posodabljanje, brisanje ----------
--- select: gostje vidijo vrsto in status svoje želje; nadzorna bere vse
--- insert: gostje oddajo zahtevek; nadzorna doda komade v banko
--- update: nadzorna (sprejmi/zavrni/v vrsto/odigrano/vrstni red)
--- delete: nadzorna → Statistika → "izbriši dogodek"
-drop policy if exists "requests_select_all" on public.requests;
-create policy "requests_select_all" on public.requests
-  for select to anon, authenticated using (true);
-
-drop policy if exists "requests_insert_all" on public.requests;
-create policy "requests_insert_all" on public.requests
-  for insert to anon, authenticated with check (true);
-
-drop policy if exists "requests_update_all" on public.requests;
-create policy "requests_update_all" on public.requests
-  for update to anon, authenticated using (true) with check (true);
-
-drop policy if exists "requests_delete_all" on public.requests;
-create policy "requests_delete_all" on public.requests
-  for delete to anon, authenticated using (true);
+drop policy if exists "public update settings" on public.app_settings;
+create policy "public update settings" on public.app_settings
+  for update using (true) with check (true);
 
 
--- ---------- wishlist_requests: enako kot requests ----------
-drop policy if exists "wishlist_select_all" on public.wishlist_requests;
-create policy "wishlist_select_all" on public.wishlist_requests
-  for select to anon, authenticated using (true);
+-- ---------- requests: branje, vstavljanje, posodabljanje ----------
+-- V živi bazi NI pravila za DELETE. Posledica: gumb "izbriši dogodek"
+-- v nadzorna.html → Statistika ne izbriše ničesar (RLS tiho vrne 0 vrstic,
+-- brez napake). Koda zato "odstranjuje" prek status='rejected'.
+drop policy if exists "public read requests" on public.requests;
+create policy "public read requests" on public.requests
+  for select using (true);
 
-drop policy if exists "wishlist_insert_all" on public.wishlist_requests;
-create policy "wishlist_insert_all" on public.wishlist_requests
-  for insert to anon, authenticated with check (true);
+drop policy if exists "public insert requests" on public.requests;
+create policy "public insert requests" on public.requests
+  for insert with check (true);
 
-drop policy if exists "wishlist_update_all" on public.wishlist_requests;
-create policy "wishlist_update_all" on public.wishlist_requests
-  for update to anon, authenticated using (true) with check (true);
+drop policy if exists "public update requests" on public.requests;
+create policy "public update requests" on public.requests
+  for update using (true) with check (true);
 
-drop policy if exists "wishlist_delete_all" on public.wishlist_requests;
-create policy "wishlist_delete_all" on public.wishlist_requests
-  for delete to anon, authenticated using (true);
+
+-- ---------- wishlist_requests: enako kot requests (tudi brez DELETE) ----------
+drop policy if exists "public read wishlist" on public.wishlist_requests;
+create policy "public read wishlist" on public.wishlist_requests
+  for select using (true);
+
+drop policy if exists "public insert wishlist" on public.wishlist_requests;
+create policy "public insert wishlist" on public.wishlist_requests
+  for insert with check (true);
+
+drop policy if exists "public update wishlist" on public.wishlist_requests;
+create policy "public update wishlist" on public.wishlist_requests
+  for update using (true) with check (true);
 
 
 -- ---------- setlist_presets: vse (uporablja samo nadzorna) ----------
-drop policy if exists "presets_select_all" on public.setlist_presets;
-create policy "presets_select_all" on public.setlist_presets
-  for select to anon, authenticated using (true);
-
-drop policy if exists "presets_insert_all" on public.setlist_presets;
-create policy "presets_insert_all" on public.setlist_presets
-  for insert to anon, authenticated with check (true);
-
-drop policy if exists "presets_update_all" on public.setlist_presets;
-create policy "presets_update_all" on public.setlist_presets
-  for update to anon, authenticated using (true) with check (true);
-
-drop policy if exists "presets_delete_all" on public.setlist_presets;
-create policy "presets_delete_all" on public.setlist_presets
-  for delete to anon, authenticated using (true);
+drop policy if exists "Allow all on setlist_presets" on public.setlist_presets;
+create policy "Allow all on setlist_presets" on public.setlist_presets
+  for all using (true) with check (true);

@@ -2,7 +2,8 @@
 -- kitara-zahtevki — shema baze (Supabase / Postgres)
 -- =====================================================================
 -- Ta datoteka je REKONSTRUKCIJA iz kode (index.html, nadzorna.html,
--- update_songs.sql), ne izvoz iz žive baze. Vrstice, označene z
+-- update_songs.sql), delno preverjena proti živi bazi 2026-12-06
+-- (uuid ID-ji, privzeti status 'new', stolpci requests, songs.subcategory). Vrstice, označene z
 -- "UGIBANJE", v kodi niso nedvoumno določene — preveri jih v Supabase
 -- (Table Editor ali `supabase db dump --schema public`), preden se
 -- zaneseš na to datoteko.
@@ -21,16 +22,21 @@ create extension if not exists pgcrypto;  -- gen_random_uuid()
 
 
 -- ---------------------------------------------------------------------
--- songs — repertoar (vir resnice za stolpce: update_songs.sql)
+-- songs — repertoar
+-- Živa baza ima tudi stolpec subcategory (nadzorna.html ga prikazuje kot
+-- podnaslov), ki ga update_songs.sql v repu NE ustvari — ponovni zagon
+-- update_songs.sql bi podkategorije izbrisal.
 -- ---------------------------------------------------------------------
 create table if not exists public.songs (
-  id         serial primary key,
-  position   int     not null,
-  category   text    not null,   -- Angleške | Slovenske | Italijanske | Španske | Ex-Yu
-  artist     text    not null,
-  title      text    not null,
-  is_active  boolean not null default true
+  id           serial primary key,
+  position     int     not null,
+  category     text    not null,   -- Angleške | Slovenske | Italijanske | Španske | Ex-Yu
+  subcategory  text,               -- UGIBANJE: tip in nullable (stolpec obstaja v živi bazi)
+  artist       text    not null,
+  title        text    not null,
+  is_active    boolean not null default true
 );
+alter table public.songs add column if not exists subcategory text;
 
 
 -- ---------------------------------------------------------------------
@@ -52,7 +58,7 @@ on conflict (id) do nothing;
 -- wishlist_requests — glasbene želje gostov (komadi, ki niso v repertoarju)
 -- ---------------------------------------------------------------------
 create table if not exists public.wishlist_requests (
-  id          uuid primary key default gen_random_uuid(),  -- UGIBANJE: uuid (koda ID-je obravnava kot nize)
+  id          uuid primary key default gen_random_uuid(),  -- preverjeno v živi bazi
   created_at  timestamptz not null default now(),
   artist      text not null,
   title       text not null,
@@ -74,7 +80,7 @@ create table if not exists public.wishlist_requests (
 --   status='rejected' (+ merged_into)              → zavrnjeno / združeno v drug vnos
 -- ---------------------------------------------------------------------
 create table if not exists public.requests (
-  id                 uuid primary key default gen_random_uuid(),  -- UGIBANJE: uuid (koda ID-je primerja kot nize)
+  id                 uuid primary key default gen_random_uuid(),  -- preverjeno v živi bazi
   created_at         timestamptz not null default now(),
 
   song_id            int,            -- null, kadar gre za glasbeno željo (wish_*)
