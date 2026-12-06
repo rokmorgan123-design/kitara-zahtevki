@@ -80,6 +80,14 @@
   .tipbox-btn.acked{background:var(--card);color:var(--gold);border:1px solid var(--gold);cursor:default;}
   .footer-note{text-align:center;color:#5c5850;font-size:0.75rem;margin-top:auto;padding-top:24px;}
   .error-msg{color:var(--danger);font-size:0.85rem;}
+  /* Stanje pošiljanja (zahtevki, ki še čakajo na signal) in obvestila na vrhu */
+  .top-bar{position:fixed;left:0;right:0;z-index:50;padding:10px 14px;text-align:center;font-size:0.88rem;font-weight:600;line-height:1.35;}
+  .top-bar button{margin-left:8px;background:#fff2;color:inherit;border:1px solid #fff5;border-radius:10px;padding:4px 10px;font:inherit;font-size:0.82rem;cursor:pointer;}
+  #outbox-bar{bottom:0;background:#3a3220;color:#f3d98a;border-top:1px solid var(--gold-dim);}
+  #outbox-bar.ok{background:#1f3a2a;color:#a8e6c1;border-top-color:var(--ok);}
+  #outbox-bar.err{background:#3a2323;color:#ffb4a8;border-top-color:var(--danger);}
+  #update-bar{top:0;background:#2a2f3a;color:#cfe0ff;border-bottom:1px solid #4a5a7a;}
+  .confirm-box.pending h2{color:#f3d98a;}
 
   .contact-card{text-align:center;padding:8px;}
   .contact-card .name{font-family:'Fraunces',serif;font-size:1.6rem;color:var(--gold);}
@@ -236,15 +244,15 @@
       <textarea id="guest-message" rows="2" placeholder="npr. / e.g. za Ano za rojstni dan 🎂"></textarea>
     </div>
     <div class="error-msg" id="req-error"></div>
-    <button class="submit-btn" onclick="submitRequest()">Pošlji zahtevek / Send Request</button>
+    <button class="submit-btn" id="req-submit-btn" onclick="submitRequest()">Pošlji zahtevek / Send Request</button>
   </div>
 
   <!-- CONFIRM (request) -->
   <div class="view" id="view-confirm">
     <div class="confirm-box">
       <div class="big-emoji">🎸</div>
-      <h2>Zahtevek poslan!<br>Request sent!</h2>
-      <p>Rok ga bo kmalu potrdil.<br>Rok will confirm it shortly.</p>
+      <h2 id="confirm-title">Zahtevek poslan!<br>Request sent!</h2>
+      <p id="confirm-sub">Rok ga bo kmalu potrdil.<br>Rok will confirm it shortly.</p>
       <div id="revolut-area"></div>
       <div class="tipbox-btn" id="tipbox-btn" onclick="ackTipBox(this)">💰 Prinesem fizično v skrinjico<br>I'll drop it in the tip box</div>
     </div>
@@ -274,15 +282,15 @@
       <textarea id="wl-message" rows="2" placeholder="npr. / e.g. moja poročna pesem"></textarea>
     </div>
     <div class="error-msg" id="wl-error"></div>
-    <button class="submit-btn" onclick="submitWishlist()">Pošlji željo / Send Suggestion</button>
+    <button class="submit-btn" id="wl-submit-btn" onclick="submitWishlist()">Pošlji željo / Send Suggestion</button>
   </div>
 
   <!-- CONFIRM (wishlist) -->
   <div class="view" id="view-wishlist-confirm">
     <div class="confirm-box">
       <div class="big-emoji">💌</div>
-      <h2>Želja poslana! / Suggestion sent!</h2>
-      <p>Hvala za predlog — Rok jo bo pogledal. · Thanks — Rok will take a look.</p>
+      <h2 id="wl-confirm-title">Želja poslana! / Suggestion sent!</h2>
+      <p id="wl-confirm-sub">Hvala za predlog — Rok jo bo pogledal. · Thanks — Rok will take a look.</p>
     </div>
     <button class="submit-btn secondary" onclick="goHome()">Nazaj na začetek / Back to start</button>
   </div>
@@ -290,15 +298,52 @@
   <div class="footer-note">made with 🎶 for live nights</div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<div id="outbox-bar" class="top-bar" style="display:none;"></div>
+<div id="update-bar" class="top-bar" style="display:none;">Na voljo je nova verzija. / A new version is available. <button onclick="location.reload()">Osveži / Refresh</button></div>
+<div id="fatal-box" style="display:none;position:fixed;inset:0;z-index:100;background:var(--bg);color:var(--text);padding:40px 24px;text-align:center;">
+  <div style="font-size:3rem;">📶</div>
+  <h2 style="color:var(--gold);margin:10px 0;">Ni povezave<br>No connection</h2>
+  <p style="color:var(--muted);">Stran se ni naložila do konca. Preveri internet (Wi‑Fi ali mobilne podatke) in poskusi znova.<br><br>The page didn't fully load. Check your internet and try again.</p>
+  <button class="submit-btn" style="max-width:320px;margin:20px auto 0;" onclick="location.reload()">Poskusi znova / Try again</button>
+</div>
+
+<!-- Zaklenjena verzija knjižnice: posodobitev knjižnice ne sme sama od sebe spremeniti aplikacije. -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
 <script>
 // ============ NASTAVITVE ============
 const SUPABASE_URL = "https://jrmsisnycnqbeahkxyly.supabase.co";
 const SUPABASE_KEY = "sb_publishable_ifjKIvKIlMXRxB2uRN9DwA_GJI7ARZb";
 const REVOLUT_LINK = "https://revolut.me/rokxok7j";
+// Ob vsaki objavi nove verzije povečaj to IN številko v version.json (enako besedilo).
+const APP_VERSION = "2026-12-06.1";
 // =====================================
 
+// Če se knjižnica Supabase ni naložila (slab signal ob odpiranju strani), stran ne
+// more delovati — namesto "mrtve" strani pokažemo jasno sporočilo z gumbom.
+if (typeof supabase === "undefined"){
+  document.getElementById("fatal-box").style.display = "block";
+  throw new Error("supabase-js se ni naložil");
+}
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+// ---------- Omrežje: nobena zahteva ne sme "viseti" v nedogled ----------
+// Pri slabem signalu brskalnik včasih čaka minute. Po NET_TIMEOUT_MS zahtevo prekinemo
+// in jo obravnavamo kot "ni signala" (ponovni poskus), ne kot uspeh ali tiho napako.
+const NET_TIMEOUT_MS = 12000;
+function withTimeout(builder, ms){
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms || NET_TIMEOUT_MS);
+  return builder.abortSignal(ctrl.signal).then(
+    res => { clearTimeout(timer); return res; },
+    err => { clearTimeout(timer); return { data:null, error:{ message: String(err && err.message || err), code:"" }, status:0 }; }
+  );
+}
+// Ali je napaka začasna (ni signala, strežnik preobremenjen) — takrat poskusimo znova.
+function isTransient(res){
+  const st = res.status || 0;
+  if (st === 0 || st === 408 || st === 429 || st >= 500) return true;
+  return /fetch|network|abort|load failed|timed? ?out/i.test((res.error && res.error.message) || "");
+}
 
 const CATEGORY_LABELS = {
   "Angleške": "Angleške / English",
@@ -309,19 +354,162 @@ const CATEGORY_LABELS = {
 };
 
 let ALL_SONGS = [];
+let SONGS_STATE = "loading";   // loading | ok | offline
 let selectedSong = null;
 let selectedAmount = null;
 let lastSubmitAt = 0;
 let CURRENT_EVENT = null;
+let EVENT_KNOWN = false;       // ali smo ime dogodka že kdaj uspešno prebrali
 let queueRequests = [];
 let playedRequests = [];
 let eventRequests = [];
 let myLastRequestId = null;
 try{ myLastRequestId = localStorage.getItem("my_last_request_id") || null; }catch(e){}
 
-async function loadCurrentEvent(){
-  const { data } = await sb.from("app_settings").select("current_event").eq("id", true).single();
-  CURRENT_EVENT = data ? data.current_event : null;
+// Seznam komadov si zapomnimo v telefonu, da se ob šibkem signalu takoj prikaže.
+const SONGS_CACHE_KEY = "kz_songs_v1";
+try{
+  const cached = JSON.parse(localStorage.getItem(SONGS_CACHE_KEY) || "null");
+  if (Array.isArray(cached) && cached.length){ ALL_SONGS = cached; SONGS_STATE = "ok"; }
+}catch(e){}
+
+// Prebere ime trenutnega dogodka. Ob napaki obdrži zadnje znano ime (ne "pozabi" dogodka).
+async function loadCurrentEvent(ms){
+  const res = await withTimeout(sb.from("app_settings").select("current_event").eq("id", true).single(), ms);
+  if (res.error) return false;
+  CURRENT_EVENT = res.data ? res.data.current_event : null;
+  EVENT_KNOWN = true;
+  return true;
+}
+
+// =====================================================================
+// ČAKALNICA ZA POŠILJANJE (outbox)
+// Vsak zahtevek/želja dobi svojo številko (id) že v telefonu in se najprej shrani
+// v telefon. Nato ga pošiljamo, dokler ne uspe — tudi če gost vmes zapre in
+// ponovno odpre stran. Ker ima vsak zahtevek svoj id, baza ponovitev zavrne
+// (koda 23505 = "že obstaja"), zato se nič ne podvoji.
+// =====================================================================
+const OUTBOX_KEY = "kz_outbox_v1";
+const OUTBOX_MAX_AGE_MS = 6 * 60 * 60 * 1000;  // starejše od 6 ur ne pošiljamo več (drug večer)
+let OUTBOX = [];
+try{ OUTBOX = JSON.parse(localStorage.getItem(OUTBOX_KEY) || "[]") || []; }catch(e){ OUTBOX = []; }
+OUTBOX = OUTBOX.filter(x => x && x.row && x.row.id && (Date.now() - (x.createdAt||0)) < OUTBOX_MAX_AGE_MS);
+function saveOutbox(){ try{ localStorage.setItem(OUTBOX_KEY, JSON.stringify(OUTBOX)); }catch(e){} }
+
+function newId(){
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+  const h = Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`;
+}
+
+async function sendOne(item){
+  let res = await withTimeout(sb.from(item.table).insert(item.row));
+  if (!res.error) return "ok";
+  if (res.error.code === "23505" || res.status === 409) return "ok"; // je že prišlo ob prejšnjem poskusu
+  // Varovalka: če v bazi še ni dovoljeno pošiljati lastnega id-ja (SQL še ni pognan),
+  // pošlji brez njega — raje morebitni dvojnik kot izgubljen zahtevek.
+  if (res.error.code === "42501" && item.row.id){
+    const { id, ...rowNoId } = item.row;
+    res = await withTimeout(sb.from(item.table).insert(rowNoId));
+    if (!res.error) return "ok";
+  }
+  if (isTransient(res)) return "retry";
+  console.error(res.error);
+  return "fail";
+}
+
+let FLUSHING = false;
+let SENT_FLASH_UNTIL = 0;
+async function flushOutbox(){
+  if (FLUSHING){ return; }
+  if (!OUTBOX.some(x => !x.failed)){ renderOutboxBar(); return; }
+  FLUSHING = true;
+  renderOutboxBar();
+  try{
+    for (const item of OUTBOX.slice()){
+      if (item.failed) continue;
+      item.tries = (item.tries || 0) + 1;
+      const result = await sendOne(item);
+      if (result === "ok"){
+        OUTBOX = OUTBOX.filter(x => x.row.id !== item.row.id);
+        SENT_FLASH_UNTIL = Date.now() + 4000;
+        setTimeout(renderOutboxBar, 4100);
+        if (item.table === "requests" && item.row.id === myLastRequestId) setTimeout(refreshMyStatus, 300);
+      } else if (result === "fail"){
+        item.failed = true;
+      } else {
+        break; // ni signala — ostale poskusimo ob naslednjem krogu
+      }
+    }
+    saveOutbox();
+  } finally {
+    FLUSHING = false;
+    renderOutboxBar();
+  }
+}
+function isPending(id){ return OUTBOX.some(x => x.row.id === id && !x.failed); }
+function isFailed(id){ return OUTBOX.some(x => x.row.id === id && x.failed); }
+function dismissFailed(){ OUTBOX = OUTBOX.filter(x => !x.failed); saveOutbox(); renderOutboxBar(); }
+
+let LAST_CONFIRM_REQ_ID = null;
+let LAST_CONFIRM_WL_ID = null;
+function renderOutboxBar(){
+  const bar = document.getElementById("outbox-bar");
+  const pending = OUTBOX.filter(x => !x.failed).length;
+  const failed = OUTBOX.filter(x => x.failed).length;
+  if (failed){
+    bar.className = "top-bar err";
+    bar.innerHTML = '⚠️ Pošiljanje ni uspelo — prosim, povej Roku osebno.<br>Sending failed — please tell Rok in person. <button onclick="dismissFailed()">OK</button>';
+    bar.style.display = "block";
+  } else if (pending){
+    bar.className = "top-bar";
+    bar.innerHTML = (FLUSHING ? '⏳ Pošiljam… / Sending…' : '📶 Čakam na signal — poslalo se bo samo. Pusti stran odprto.<br>Waiting for signal — it will send automatically. Keep this page open.')
+      + (FLUSHING ? '' : ' <button onclick="flushOutbox()">Poskusi zdaj / Retry</button>');
+    bar.style.display = "block";
+  } else if (Date.now() < SENT_FLASH_UNTIL){
+    bar.className = "top-bar ok";
+    bar.innerHTML = '✓ Poslano! / Sent!';
+    bar.style.display = "block";
+  } else {
+    bar.style.display = "none";
+  }
+  updateConfirmViews();
+}
+
+// Potrditveni zaslon pove resnico: "poslano" samo, ko je res v bazi.
+function updateConfirmViews(){
+  const t = document.getElementById("confirm-title"), s = document.getElementById("confirm-sub");
+  const box = t.closest(".confirm-box");
+  if (LAST_CONFIRM_REQ_ID && isFailed(LAST_CONFIRM_REQ_ID)){
+    box.classList.add("pending");
+    t.innerHTML = "⚠️ Zahtevek ni poslan<br>Request not sent";
+    s.innerHTML = "Prosim, povej Roku osebno.<br>Please tell Rok in person.";
+  } else if (LAST_CONFIRM_REQ_ID && isPending(LAST_CONFIRM_REQ_ID)){
+    box.classList.add("pending");
+    t.innerHTML = "Zahtevek je shranjen ⏳<br>Request saved ⏳";
+    s.innerHTML = "Signal je šibek — poslal se bo sam, takoj ko bo povezava. Pusti stran odprto.<br>Weak signal — it will be sent automatically. Keep this page open.";
+  } else {
+    box.classList.remove("pending");
+    t.innerHTML = "Zahtevek poslan!<br>Request sent!";
+    s.innerHTML = "Rok ga bo kmalu potrdil.<br>Rok will confirm it shortly.";
+  }
+  const wt = document.getElementById("wl-confirm-title"), ws = document.getElementById("wl-confirm-sub");
+  const wbox = wt.closest(".confirm-box");
+  if (LAST_CONFIRM_WL_ID && isFailed(LAST_CONFIRM_WL_ID)){
+    wbox.classList.add("pending");
+    wt.innerHTML = "⚠️ Želja ni poslana / Not sent";
+    ws.innerHTML = "Prosim, povej Roku osebno. · Please tell Rok in person.";
+  } else if (LAST_CONFIRM_WL_ID && isPending(LAST_CONFIRM_WL_ID)){
+    wbox.classList.add("pending");
+    wt.innerHTML = "Želja je shranjena ⏳ / Saved ⏳";
+    ws.innerHTML = "Signal je šibek — poslala se bo sama. Pusti stran odprto. · Weak signal — it will send automatically. Keep this page open.";
+  } else {
+    wbox.classList.remove("pending");
+    wt.innerHTML = "Želja poslana! / Suggestion sent!";
+    ws.innerHTML = "Hvala za predlog — Rok jo bo pogledal. · Thanks — Rok will take a look.";
+  }
 }
 
 function norm(s){
@@ -338,9 +526,17 @@ function resolveSongInfo(r){
 }
 
 async function loadSongs(){
-  const { data, error } = await sb.from("songs").select("*").eq("is_active", true).order("position", { ascending: true });
-  if (error) { console.error(error); return; }
-  ALL_SONGS = data || [];
+  const res = await withTimeout(sb.from("songs").select("*").eq("is_active", true).order("position", { ascending: true }));
+  if (res.error || !res.data){
+    console.error(res.error);
+    if (!ALL_SONGS.length) SONGS_STATE = "offline";
+    renderSongs();
+    setTimeout(loadSongs, 5000);   // poskušaj znova, dokler ne uspe
+    return;
+  }
+  ALL_SONGS = res.data;
+  SONGS_STATE = "ok";
+  try{ localStorage.setItem(SONGS_CACHE_KEY, JSON.stringify(ALL_SONGS)); }catch(e){}
   renderSongs();
 }
 
@@ -350,34 +546,51 @@ function goWishlist(){ show("view-wishlist"); }
 function goVizitka(){ show("view-vizitka"); }
 function goQueue(){ show("view-queue"); loadEventRequests(); }
 
-async function loadEventRequests(){
-  // Samo tisto, kar je Rok zavestno izdal v VIDNO čakalno vrsto (SPREMEMBA 3/4) —
-  // ne celotna njegova zasebna banka. Razvrščeno po queue_order (brez oštevilčenih pozicij v UI).
-  const { data } = await sb.from("requests").select("*").eq("status","accepted");
-  eventRequests = (data||[]).filter(r => !CURRENT_EVENT || r.event_name === CURRENT_EVENT);
-  queueRequests = eventRequests
-    .filter(r => r.released_to_queue && !r.played_at && !r.merged_into)
-    .sort((a,b)=> (a.queue_order ?? 0) - (b.queue_order ?? 0));
-  playedRequests = eventRequests.filter(r => r.played_at).sort((a,b)=> new Date(b.played_at) - new Date(a.played_at));
-  await resolveMyEffectiveId();
-  renderQueue();
-  renderPlayed();
-  renderSongs();
-  refreshMyStatus();
+// Ko Rok kaj spremeni, realtime obvesti VSE goste hkrati. Da v polnem lokalu ne
+// planejo vsi v bazo v isti sekundi, vsak počaka naključnih 0,5–2,5 s.
+let EVREQ_TIMER = null;
+function scheduleEventRequests(){
+  if (EVREQ_TIMER) return;
+  EVREQ_TIMER = setTimeout(() => { EVREQ_TIMER = null; loadEventRequests(); }, 500 + Math.random() * 2000);
 }
 
-// Ugotovi, katera vrstica v vrsti je "moja" za namene zlate oznake "TVOJ/YOURS".
-// Če je bila moja zadnja želja med potrjevanjem AVTOMATSKO ZDRUŽENA (SPREMEMBA 6) s komadom,
-// ki je bil že v Rokovi banki/vrsti (npr. sam ga je dodal, ali ga je že prej naročil nekdo drug),
-// moja lastna vrstica dobi status "rejected" + merged_into — v vrsti pa dejansko živi tista
-// DRUGA (preživela) vrstica. Brez tega koraka bi "TVOJ" oznaka po združitvi izginila.
-let myEffectiveRequestId = null;
-async function resolveMyEffectiveId(){
-  if (!myLastRequestId){ myEffectiveRequestId = null; return; }
-  const { data: row } = await sb.from("requests").select("*").eq("id", myLastRequestId).single();
-  if (!row || (CURRENT_EVENT && row.event_name !== CURRENT_EVENT)){ myEffectiveRequestId = null; return; }
-  myEffectiveRequestId = row.merged_into || row.id;
+let EVREQ_RUNNING = false;
+async function loadEventRequests(){
+  if (EVREQ_RUNNING) return;
+  EVREQ_RUNNING = true;
+  try{
+    // Ime dogodka osvežimo vsakič — Rok ga lahko zamenja, medtem ko ima gost stran odprto.
+    const evOk = await loadCurrentEvent();
+    if (!evOk && !EVENT_KNOWN){ renderQueue(); return; }
+    if (!CURRENT_EVENT){
+      eventRequests = [];
+    } else {
+      // Samo nocojšnji dogodek (filter v bazi) — ne vsa zgodovina vseh nastopov,
+      // ki bi sčasoma presegla omejitev 1000 vrstic na poizvedbo.
+      const res = await withTimeout(sb.from("requests")
+        .select("id,song_id,wish_title,wish_artist,status,released_to_queue,queue_order,played_at,merged_into,event_name")
+        .eq("status","accepted").eq("event_name", CURRENT_EVENT).limit(1000));
+      if (res.error){ console.error(res.error); return; }   // ob napaki obdrži zadnje znano stanje
+      eventRequests = res.data || [];
+    }
+    // Samo tisto, kar je Rok zavestno izdal v VIDNO čakalno vrsto — ne njegova zasebna banka.
+    queueRequests = eventRequests
+      .filter(r => r.released_to_queue && !r.played_at && !r.merged_into)
+      .sort((a,b)=> (a.queue_order ?? 0) - (b.queue_order ?? 0));
+    playedRequests = eventRequests.filter(r => r.played_at).sort((a,b)=> new Date(b.played_at) - new Date(a.played_at));
+    await refreshMyStatus();
+    renderQueue();
+    renderPlayed();
+    renderSongs();
+  } finally {
+    EVREQ_RUNNING = false;
+  }
 }
+
+// Katera vrstica v vrsti je "moja" (zlata oznaka TVOJ/YOURS). Če je bila moja želja
+// ob potrditvi AVTOMATSKO ZDRUŽENA z že obstoječim vnosom, v vrsti živi tisti drugi
+// (merged_into) — zato sledimo kazalcu. Nastavi ga refreshMyStatus().
+let myEffectiveRequestId = null;
 
 function songBadge(songId){
   // Zasebna banka (potrjeno, a še ne izdano) se namenoma NE prikazuje tukaj —
@@ -390,6 +603,10 @@ function songBadge(songId){
 function renderQueue(){
   const box = document.getElementById("queue-list");
   if (!box) return;
+  if (!EVENT_KNOWN){
+    box.innerHTML = '<div class="empty-msg">Nalagam… (šibek signal)<br>Loading… (weak signal)</div>';
+    return;
+  }
   if (!CURRENT_EVENT){
     box.innerHTML = '<div class="empty-msg">Nocoj ni aktivnega dogodka.<br>No active event tonight.</div>';
     return;
@@ -412,31 +629,45 @@ function renderQueue(){
   }).join("");
 }
 
-// Tristopenjski status LASTNE zadnje želje (SPREMEMBA 3): poslano / sprejeto v banko / v vidni vrsti / odigrano.
-// Sledi tudi kazalcu merged_into, če je bila želja avtomatsko združena z že obstoječim vnosom (SPREMEMBA 6).
+// Status LASTNE zadnje želje: čaka na signal / poslano / sprejeto / v vrsti / odigrano.
 async function refreshMyStatus(){
   const box = document.getElementById("my-status-box");
   if (!box) return;
-  if (!myLastRequestId){ box.style.display = "none"; return; }
+  if (!myLastRequestId){ box.style.display = "none"; myEffectiveRequestId = null; return; }
 
-  const { data: row } = await sb.from("requests").select("*").eq("id", myLastRequestId).single();
-  if (!row){ box.style.display = "none"; return; }
+  // Še v telefonu (ni signala) — pokažemo to, namesto da bi status izginil.
+  const queued = OUTBOX.find(x => x.row.id === myLastRequestId);
+  if (queued){
+    const song = ALL_SONGS.find(s => s.id === queued.row.song_id) || {title:"—", artist:""};
+    box.className = "my-status pending";
+    box.style.display = "block";
+    box.innerHTML = `<div class="my-status-label">Tvoja zadnja želja / Your last request</div>
+      <div class="my-status-song">${escapeHtml(song.title)}${song.artist ? " — "+escapeHtml(song.artist) : ""}</div>
+      <div class="my-status-state">${queued.failed ? "⚠️ Ni poslano — povej Roku osebno. / Not sent — tell Rok in person." : "📶 Čaka na signal… / Waiting for signal…"}</div>`;
+    myEffectiveRequestId = null;
+    return;
+  }
 
-  // Če je bila moja zadnja želja iz PREJŠNJEGA dogodka (Rok je medtem v nadzorni plošči
-  // začel nov dogodek), se ne šteje več — status box izgine in se pozabi, da ne kaže
-  // starih rezultatov (npr. "Odigrano!" iz prejšnjega nastopa) novemu obiskovalcu.
+  const res = await withTimeout(sb.from("requests").select("*").eq("id", myLastRequestId).maybeSingle());
+  if (res.error) return;            // ni signala — pusti, kar je že prikazano
+  const row = res.data;
+  if (!row){ box.style.display = "none"; myEffectiveRequestId = null; return; }
+
+  // Zadnja želja iz PREJŠNJEGA dogodka se ne šteje več.
   if (CURRENT_EVENT && row.event_name !== CURRENT_EVENT){
     box.style.display = "none";
     myLastRequestId = null;
+    myEffectiveRequestId = null;
     try{ localStorage.removeItem("my_last_request_id"); }catch(e){}
     return;
   }
 
   let effective = row;
   if (row.merged_into){
-    const { data: primary } = await sb.from("requests").select("*").eq("id", row.merged_into).single();
-    if (primary) effective = primary;
+    const r2 = await withTimeout(sb.from("requests").select("*").eq("id", row.merged_into).maybeSingle());
+    if (r2.data) effective = r2.data;
   }
+  myEffectiveRequestId = effective.id;
 
   const song = resolveSongInfo(row);
   let stateClass, stateText;
@@ -501,6 +732,12 @@ function show(id){
 function renderSongs(){
   const q = norm(document.getElementById("search").value);
   const box = document.getElementById("song-results");
+  if (!ALL_SONGS.length){
+    box.innerHTML = SONGS_STATE === "offline"
+      ? '<div class="empty-msg">📶 Ni povezave — seznam komadov se bo naložil sam, takoj ko bo signal.<br>No connection — the song list will load automatically.</div>'
+      : '<div class="empty-msg">Nalagam komade…<br>Loading songs…</div>';
+    return;
+  }
   const filtered = ALL_SONGS.filter(s => !q || norm(s.title).includes(q) || norm(s.artist).includes(q));
   if (!filtered.length){
     box.innerHTML = '<div class="empty-msg">Ni najdenih komadov — poskusi drug iskalni niz.<br>No songs found — try a different search.</div>';
@@ -566,26 +803,29 @@ async function submitRequest(){
   if (amount===null){ err.textContent = "Vnesi veljaven znesek. / Enter a valid amount."; return; }
   if (Date.now() - lastSubmitAt < 15000){ err.textContent = "Počakaj trenutek preden pošlješ nov zahtevek. / Please wait before sending another request."; return; }
 
-  const btn = event.target;
+  const btn = document.getElementById("req-submit-btn");
+  if (btn.disabled) return;          // dvojni pritisk
   btn.disabled = true; btn.textContent = "Pošiljam… / Sending…";
 
-  // Vedno vzemi TRENUTNO ime dogodka (stran je lahko odprta že od prej).
-  try{ await loadCurrentEvent(); }catch(e){}
-  const { data, error } = await sb.from("requests").insert({
-    song_id: selectedSong.id,
-    guest_name: name,
-    amount: amount,
-    message: message || null,
-    event_name: CURRENT_EVENT
-  }).select().single();
+  // Vedno vzemi TRENUTNO ime dogodka (stran je lahko odprta že od prej). Ob slabem
+  // signalu ne čakamo dolgo — Rok novi zahtevek vidi v vsakem primeru.
+  await loadCurrentEvent(3000);
+
+  const id = newId();
+  OUTBOX.push({ table:"requests", createdAt: Date.now(), row: {
+    id, song_id: selectedSong.id, guest_name: name, amount: amount,
+    message: message || null, event_name: CURRENT_EVENT
+  }});
+  saveOutbox();                      // od tu naprej se zahtevek ne more več izgubiti
+  myLastRequestId = id;
+  try{ localStorage.setItem("my_last_request_id", id); }catch(e){}
+  lastSubmitAt = Date.now();
+  LAST_CONFIRM_REQ_ID = id;
+
+  await flushOutbox();
 
   btn.disabled = false; btn.textContent = "Pošlji zahtevek / Send Request";
 
-  if (error){ err.textContent = "Prišlo je do napake, poskusi znova. / Something went wrong, try again."; console.error(error); return; }
-
-  myLastRequestId = data ? data.id : null;
-  try{ if (myLastRequestId) localStorage.setItem("my_last_request_id", myLastRequestId); }catch(e){}
-  lastSubmitAt = Date.now();
   const revArea = document.getElementById("revolut-area");
   if (amount > 0){
     revArea.innerHTML = `
@@ -596,6 +836,7 @@ async function submitRequest(){
   }
   resetTipBox();
   document.getElementById("tipbox-btn").style.display = (amount > 0) ? "block" : "none";
+  updateConfirmViews();
   show("view-confirm");
 }
 
@@ -610,24 +851,28 @@ async function submitWishlist(){
   if (!artist || !title){ err.textContent = "Vnesi vsaj izvajalca in naslov pesmi. / Enter at least artist and song title."; return; }
   if (Date.now() - lastSubmitAt < 15000){ err.textContent = "Počakaj trenutek preden pošlješ nov predlog. / Please wait before sending another suggestion."; return; }
 
-  const btn = event.target;
+  const btn = document.getElementById("wl-submit-btn");
+  if (btn.disabled) return;
   btn.disabled = true; btn.textContent = "Pošiljam… / Sending…";
 
-  // Vedno vzemi TRENUTNO ime dogodka (stran je lahko odprta že od prej).
-  try{ await loadCurrentEvent(); }catch(e){}
-  const { error } = await sb.from("wishlist_requests").insert({
-    artist, title, guest_name: name || null, message: message || null, event_name: CURRENT_EVENT
-  });
+  await loadCurrentEvent(3000);
+
+  const id = newId();
+  OUTBOX.push({ table:"wishlist_requests", createdAt: Date.now(), row: {
+    id, artist, title, guest_name: name || null, message: message || null, event_name: CURRENT_EVENT
+  }});
+  saveOutbox();
+  lastSubmitAt = Date.now();
+  LAST_CONFIRM_WL_ID = id;
+
+  await flushOutbox();
 
   btn.disabled = false; btn.textContent = "Pošlji željo / Send Suggestion";
-
-  if (error){ err.textContent = "Prišlo je do napake, poskusi znova. / Something went wrong, try again."; console.error(error); return; }
-
-  lastSubmitAt = Date.now();
   document.getElementById("wl-artist").value = "";
   document.getElementById("wl-title").value = "";
   document.getElementById("wl-name").value = "";
   document.getElementById("wl-message").value = "";
+  updateConfirmViews();
   show("view-wishlist-confirm");
 }
 
@@ -635,24 +880,37 @@ function escapeHtml(s){
   return (s||"").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
 
-(async function init(){
-  await loadCurrentEvent();
-  await loadSongs();
-  await loadEventRequests();
+// Ali je na strežniku nova verzija? (stran je lahko na telefonu odprta že od prejšnjič)
+async function checkVersion(){
+  try{
+    const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" });
+    if (!r.ok) return;
+    const j = await r.json();
+    if (j && j.version && j.version !== APP_VERSION) document.getElementById("update-bar").style.display = "block";
+  }catch(e){}
+}
+
+(function init(){
+  renderSongs();          // takoj pokaži shranjen seznam (ali "Nalagam…")
+  renderOutboxBar();
+  flushOutbox();          // pošlji, kar je morda ostalo od prej (gost je zaprl stran brez signala)
+  loadSongs();
+  loadEventRequests();
 
   sb.channel('guest-queue-changes')
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'requests' }, () => {
-      loadEventRequests();
-    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'requests' }, scheduleEventRequests)
     .subscribe();
 
-  // Varovalka: Realtime websocket na telefonu zna med koncertom tiho odpasti
-  // (zaklep zaslona, preklop aplikacij, slab signal), zato tudi tu poleg realtime
-  // občasno v ozadju tiho osvežimo stanje — in TAKOJ, ko gledalec spet odpre zavihek.
+  // Varovalka: realtime na telefonu zna tiho odpasti, zato občasno osvežimo sami —
+  // in TAKOJ, ko gost spet odpre zavihek ali se vrne signal.
   setInterval(loadEventRequests, 20000);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") loadEventRequests(); });
-  window.addEventListener("focus", loadEventRequests);
-  window.addEventListener("online", loadEventRequests);
+  setInterval(() => { if (OUTBOX.some(x => !x.failed)) flushOutbox(); }, 5000);
+  const wake = () => { flushOutbox(); loadEventRequests(); checkVersion(); };
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") wake(); });
+  window.addEventListener("focus", wake);
+  window.addEventListener("online", wake);
+  setTimeout(checkVersion, 3000);
+  setInterval(checkVersion, 5 * 60 * 1000);
 })();
 </script>
 </body>
