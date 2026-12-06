@@ -9,8 +9,10 @@
 --
 -- Vrstni red za novo (prazno) bazo:
 --   1. schema.sql   (ta datoteka)
---   2. auth_rls.sql (prijava) ALI rls_open_legacy.sql (stari PIN) — glej README.md
---   3. ../update_songs.sql  (napolni repertoar — POZOR: dela DROP TABLE songs CASCADE)
+--   2. ../update_songs.sql, nato še enkrat schema.sql
+--      (update_songs.sql dela DROP TABLE songs CASCADE: pobriše FK in RLS na songs)
+--   3. auth_rls.sql (prijava) ALI rls_open_legacy.sql (stari PIN) — glej README.md
+--   4. realtime.sql
 --
 -- Vse je napisano tako, da je varno pognati večkrat (if not exists).
 -- =====================================================================

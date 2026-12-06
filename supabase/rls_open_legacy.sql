@@ -7,7 +7,7 @@
 -- nadomesti supabase/auth_rls.sql. Takrat te datoteke NE poganjaj:
 -- Postgres pravila ene tabele med seboj združi z OR, zato bi ta odprta
 -- pravila tiho razveljavila stroga pravila iz auth_rls.sql.
--- Realtime del (na koncu) velja za obe različici.
+-- Realtime je v ločeni datoteki realtime.sql.
 -- =====================================================================
 -- STANJE: to so pravila, ki jih aplikacija v trenutni obliki POTREBUJE,
 -- rekonstruirana iz kode. Dejanskih pravil v Supabase nisem videl —
@@ -104,20 +104,3 @@ create policy "presets_update_all" on public.setlist_presets
 drop policy if exists "presets_delete_all" on public.setlist_presets;
 create policy "presets_delete_all" on public.setlist_presets
   for delete to anon, authenticated using (true);
-
-
--- =====================================================================
--- Realtime: obe strani poslušata spremembe (postgres_changes) na
--- requests, nadzorna pa tudi na wishlist_requests.
--- =====================================================================
-do $$
-begin
-  if not exists (select 1 from pg_publication_tables
-                 where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'requests') then
-    alter publication supabase_realtime add table public.requests;
-  end if;
-  if not exists (select 1 from pg_publication_tables
-                 where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'wishlist_requests') then
-    alter publication supabase_realtime add table public.wishlist_requests;
-  end if;
-end $$;
